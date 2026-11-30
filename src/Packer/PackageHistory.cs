@@ -85,7 +85,7 @@ public static class PackageHistory
             var status = oldEntry is null ? "新增" : newEntry is null ? "移除" :
                 !string.Equals(oldEntry.Sha256, newEntry.Sha256, StringComparison.OrdinalIgnoreCase) ||
                 (oldEntry.Version.Length > 0 && oldEntry.Version != newEntry.Version) ||
-                (previous!.SchemaVersion > 0 && !ContributorKeys(oldEntry).SequenceEqual(ContributorKeys(newEntry))) ? "更新" : "";
+                (previous!.SchemaVersion > 0 && !ContributorNames(oldEntry).SequenceEqual(ContributorNames(newEntry))) ? "更新" : "";
             if (status.Length == 0) continue;
             var entry = newEntry ?? oldEntry!;
             var name = entry.IsGame ? "游戏本体" : entry.ModId;
@@ -117,8 +117,8 @@ public static class PackageHistory
         return builder.ToString();
     }
 
-    private static IEnumerable<string> ContributorKeys(PackageRecordEntry entry) => entry.Contributors
-        .Select(item => $"{item.Name}\n{item.Url}\n{item.Role}").Order(StringComparer.Ordinal);
+    private static IEnumerable<string> ContributorNames(PackageRecordEntry entry) => entry.Contributors
+        .Select(item => item.Name).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
 
     private static bool IsTranslation(string path)
     {

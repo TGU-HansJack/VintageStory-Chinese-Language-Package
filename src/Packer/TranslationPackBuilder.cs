@@ -57,7 +57,7 @@ public static class TranslationPackBuilder
 
         try
         {
-            await CreateZipAsync(tempZipPath, config, validated, repositoryRoot, cancellationToken);
+            await CreateZipAsync(tempZipPath, config, validated, cancellationToken);
             ReplaceOutputAtomically(tempZipPath, outputZipPath);
         }
         catch
@@ -111,7 +111,8 @@ public static class TranslationPackBuilder
                 : new GameTranslationEntry(
                     prepared.GameTranslation.TargetModVersion,
                     prepared.GameTranslation.SourceFilePath,
-                    prepared.GameTranslation.DestinationPath),
+                    prepared.GameTranslation.DestinationPath,
+                    ModMetadataProvider.ReadContributors(prepared.GameTranslation.SourceDirectory)),
             entries);
     }
 
@@ -155,12 +156,8 @@ public static class TranslationPackBuilder
                 $"Game translation target version directory does not exist: {versionDirectory}");
         }
 
-        var sourceFilePath = Path.Combine(
-            versionDirectory,
-            "assets",
-            "game",
-            "lang",
-            $"{config.TargetLanguage}.json");
+        var sourceDirectory = Path.Combine(versionDirectory, "assets", "game");
+        var sourceFilePath = Path.Combine(sourceDirectory, "lang", $"{config.TargetLanguage}.json");
         if (!File.Exists(sourceFilePath))
         {
             throw new PackerException($"Game translation file does not exist: {sourceFilePath}");
@@ -179,7 +176,7 @@ public static class TranslationPackBuilder
             "game",
             config.GameTranslation.TargetVersion,
             "game",
-            versionDirectory,
+            sourceDirectory,
             sourceFilePath,
             destinationPath);
     }
@@ -360,11 +357,18 @@ public static class TranslationPackBuilder
         string zipPath,
         PackerConfig config,
         IReadOnlyCollection<ValidatedTranslation> translations,
-        string repositoryRoot,
         CancellationToken cancellationToken)
     {
         await using var stream = new FileStream(zipPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
         using var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: false);
+
+        foreach (var name in new[] { "modicon.png", "vscnlangpackbootstrap.dll" })
+        {
+            using var resource = typeof(TranslationPackBuilder).Assembly.GetManifestResourceStream(name)
+                ?? throw new PackerException($"Missing package resource: {name}");
+            await using var destination = archive.CreateEntry(name, CompressionLevel.Optimal).Open();
+            await resource.CopyToAsync(destination, cancellationToken);
+        }
 
         var modInfoEntry = archive.CreateEntry("modinfo.json", CompressionLevel.Optimal);
         await using (var modInfoStream = modInfoEntry.Open())
@@ -376,16 +380,13 @@ public static class TranslationPackBuilder
                 cancellationToken);
         }
 
-        var gameMetadata = config.GameTranslation is null ? null : await GameTranslationMetadataProvider.LoadAsync(
-            PackerConfigLoader.ResolvePath(config.GameTranslation.ContentRoot, repositoryRoot),
-            config.GameTranslation.TargetVersion, cancellationToken);
         var record = new PackageRecord(1, config.ModId, config.PackageVersion, translations.Select(translation =>
         {
             var selected = translation.Selected;
             var isGame = config.GameTranslation is not null && selected.DestinationPath == $"assets/game/lang/{config.TargetLanguage}.json";
             return new PackageRecordEntry(selected.DestinationPath, selected.ProjectSlug, selected.RealModId,
                 selected.TargetModVersion, PackageHistory.Hash(translation.Content),
-                isGame ? gameMetadata!.Contributors : ModMetadataProvider.ReadContributors(selected.SourceDirectory), isGame);
+                ModMetadataProvider.ReadContributors(selected.SourceDirectory), isGame);
         }).ToArray());
         var recordEntry = archive.CreateEntry(PackageHistory.RecordFileName, CompressionLevel.Optimal);
         await using (var recordStream = recordEntry.Open())
@@ -523,7 +524,7 @@ public static class TranslationPackBuilder
     {
         public ModInfo(PackerConfig config)
         {
-            Type = "content";
+            Type = "code";
             ModId = config.ModId;
             Name = config.PackageName;
             Description = config.Description;

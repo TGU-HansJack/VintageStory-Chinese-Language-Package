@@ -43,7 +43,7 @@ public sealed class PackerTests
             .OrderBy(name => name, StringComparer.Ordinal)
             .ToArray();
         Assert.Equal(
-            ["assets/carryon/lang/zh-cn.json", PackageHistory.RecordFileName, "modinfo.json"],
+            ["assets/carryon/lang/zh-cn.json", PackageHistory.RecordFileName, "modicon.png", "modinfo.json", "vscnlangpackbootstrap.dll"],
             entryNames);
 
         using var translationReader = new StreamReader(archive.GetEntry("assets/carryon/lang/zh-cn.json")!.Open());
@@ -54,7 +54,7 @@ public sealed class PackerTests
         using var modInfoReader = new StreamReader(archive.GetEntry("modinfo.json")!.Open());
         using var modInfoDocument = JsonDocument.Parse(await modInfoReader.ReadToEndAsync());
         var root = modInfoDocument.RootElement;
-        Assert.Equal("content", root.GetProperty("type").GetString());
+        Assert.Equal("code", root.GetProperty("type").GetString());
         Assert.Equal("client", root.GetProperty("side").GetString());
         Assert.Equal("vscnlangpack", root.GetProperty("modid").GetString());
         Assert.True(root.GetProperty("requiredOnClient").GetBoolean());
@@ -255,7 +255,7 @@ public sealed class PackerTests
             .Select(entry => entry.FullName)
             .OrderBy(name => name, StringComparer.Ordinal)
             .ToArray();
-        Assert.Equal([PackageHistory.RecordFileName, "modinfo.json"], entryNames);
+        Assert.Equal([PackageHistory.RecordFileName, "modicon.png", "modinfo.json", "vscnlangpackbootstrap.dll"], entryNames);
     }
 
     [Theory]
@@ -457,7 +457,7 @@ public sealed class PackerTests
         Assert.Equal(0, exitCode);
         Assert.Equal(string.Empty, stderr.ToString());
         Assert.Contains("Packed 1 translation file(s)", stdout.ToString(), StringComparison.Ordinal);
-        Assert.True(File.Exists(Path.Combine(workspace.RootPath, "build", "VintageStory-Chinese-Language-Package-0.0.0.zip")));
+        Assert.True(File.Exists(Path.Combine(workspace.RootPath, "build", "中文社区汉化包-0.0.0.zip")));
     }
 
     [Fact]
@@ -486,7 +486,7 @@ public sealed class PackerTests
         Assert.Equal(0, exitCode);
         Assert.Equal(string.Empty, stderr.ToString());
 
-        var zipPath = Path.Combine(workspace.RootPath, "build", $"VintageStory-Chinese-Language-Package-{version}.zip");
+        var zipPath = Path.Combine(workspace.RootPath, "build", $"中文社区汉化包-{version}.zip");
         Assert.True(File.Exists(zipPath));
 
         using var archive = ZipFile.OpenRead(zipPath);
@@ -661,21 +661,8 @@ public sealed class PackerTests
               "mainmenu-singleplayer": "单人游戏"
             }
             """);
-        workspace.WriteText(
-            "projects/game/index.json",
-            """
-            {
-              "1.22.3": {
-                "contributors": [
-                  {
-                    "name": "GameTranslator",
-                    "url": "https://example.com/game-translator",
-                    "role": "游戏本体翻译"
-                  }
-                ]
-              }
-            }
-            """);
+        workspace.WriteText("projects/game/1.22.3/assets/game/README.txt", "GameTranslator、Bob、Bob");
+        workspace.WriteText("projects/game/1.23.0/assets/game/README.txt", "Other Translator");
 
         var configPath = workspace.WriteConfigFile(new GameTranslationConfig
         {
@@ -696,15 +683,16 @@ public sealed class PackerTests
         Assert.Contains("## 游戏本体翻译", stdout.ToString(), StringComparison.Ordinal);
         Assert.Contains("| 游戏版本 | 贡献者 |", stdout.ToString(), StringComparison.Ordinal);
         Assert.Contains(
-            "| Vintage Story 1.22.3 | [GameTranslator](https://example.com/game-translator) (游戏本体翻译) |",
+            "| Vintage Story 1.22.3 | GameTranslator (汉化)<br>Bob (汉化) |",
             stdout.ToString(),
             StringComparison.Ordinal);
         Assert.Contains("入包模组翻译数量：1", stdout.ToString(), StringComparison.Ordinal);
         Assert.Contains("| example | example | examplemod | 未记录 | 1.0.0 |", stdout.ToString(), StringComparison.Ordinal);
         Assert.Contains(
-            "| [GameTranslator](https://example.com/game-translator) | 游戏本体翻译 | 1 |",
+            "| GameTranslator | 汉化 | 1 |",
             stdout.ToString(),
             StringComparison.Ordinal);
+        Assert.DoesNotContain("Other Translator", stdout.ToString());
 
         var releaseConfig = workspace.CreateConfig("0.0.1");
         releaseConfig.GameTranslation = new GameTranslationConfig { ContentRoot = "projects/game", TargetVersion = "1.22.3" };
@@ -720,7 +708,7 @@ public sealed class PackerTests
         Assert.Equal(0, releaseExitCode);
         Assert.Equal(string.Empty, releaseStderr.ToString());
         Assert.Contains(
-            "| 新增 | 游戏本体 | — | 1.22.3 | GameTranslator |",
+            "| 新增 | 游戏本体 | — | 1.22.3 | GameTranslator、Bob |",
             releaseStdout.ToString(),
             StringComparison.Ordinal);
     }
@@ -763,7 +751,7 @@ public sealed class PackerTests
 
         var result = await TranslationPackBuilder.BuildAsync(workspace.CreateConfig(), workspace.RootPath);
         using var archive = ZipFile.OpenRead(result.OutputZipPath);
-        Assert.Equal(4, archive.Entries.Count);
+        Assert.Equal(6, archive.Entries.Count);
         Assert.DoesNotContain(archive.Entries, entry => entry.FullName.EndsWith("README.txt"));
     }
 
@@ -841,6 +829,17 @@ public sealed class PackerTests
         var notes = PackageHistory.FormatChanges(PackageHistory.Read(after.OutputZipPath), PackageHistory.Read(before.OutputZipPath), "release");
         Assert.Contains("本次没有翻译变更", notes);
         Assert.DoesNotContain("|", notes);
+    }
+
+    [Fact]
+    public void Release_ComparesLegacyGameCreditsByTranslatorName()
+    {
+        var previous = new PackageRecordEntry("assets/game/lang/zh-cn.json", "game", "game", "1.22.3", "abc",
+            [new ModContributor("Hansan", "https://example.com/hansan", "Base game localization")], true);
+        var current = previous with { Contributors = [new ModContributor("Hansan", "", "汉化")] };
+        var before = new PackageRecord(1, "vscnlangpack", "1.0.0", [previous]);
+        var after = new PackageRecord(1, "vscnlangpack", "1.0.1", [current]);
+        Assert.Contains("本次没有翻译变更", PackageHistory.FormatChanges(after, before, "release"));
     }
 
     [Fact]

@@ -101,6 +101,21 @@ jobs:
             echo "- Tag: ${tag_name}"
           } >> "${GITHUB_STEP_SUMMARY}"
 
+      - name: Download Vintage Story API
+        shell: bash
+        run: |
+          vintage_story_dir="${RUNNER_TEMP}/vintagestory"
+          archive_path="${RUNNER_TEMP}/vs-server.tar.gz"
+          mkdir -p "${vintage_story_dir}"
+          api_channel="stable"
+          if [[ "${VINTAGE_STORY_BUILD_VERSION}" == *-* ]]; then
+            api_channel="unstable"
+          fi
+          curl -fsSL "https://cdn.vintagestory.at/gamefiles/${api_channel}/vs_server_linux-x64_${VINTAGE_STORY_BUILD_VERSION}.tar.gz" -o "${archive_path}"
+          tar -xzf "${archive_path}" -C "${vintage_story_dir}"
+          test -f "${vintage_story_dir}/VintagestoryAPI.dll"
+          echo "VINTAGE_STORY=${vintage_story_dir}" >> "${GITHUB_ENV}"
+
       - name: Run tests
         run: |
           dotnet test
@@ -175,7 +190,7 @@ jobs:
       - name: Add README to package
         shell: bash
         run: |
-          zip_path="build/VintageStory-Chinese-Language-Package-${VERSION}.zip"
+          zip_path="build/中文社区汉化包-${VERSION}.zip"
           readme_path="build/README-${VERSION}.md"
           export ZIP_PATH="${zip_path}"
           export README_PATH="${readme_path}"
@@ -191,24 +206,12 @@ jobs:
               archive.write(readme_path, "README.md")
           PY
 
-      - name: Download Vintage Story API
-        shell: bash
-        run: |
-          vintage_story_dir="${RUNNER_TEMP}/vintagestory"
-          archive_path="${RUNNER_TEMP}/vs-server.tar.gz"
-          mkdir -p "${vintage_story_dir}"
-          api_channel="stable"
-          if [[ "${VINTAGE_STORY_BUILD_VERSION}" == *-* ]]; then
-            api_channel="unstable"
-          fi
-          curl -fsSL "https://cdn.vintagestory.at/gamefiles/${api_channel}/vs_server_linux-x64_${VINTAGE_STORY_BUILD_VERSION}.tar.gz" -o "${archive_path}"
-          tar -xzf "${archive_path}" -C "${vintage_story_dir}"
-          test -f "${vintage_story_dir}/VintagestoryAPI.dll"
-          echo "VINTAGE_STORY=${vintage_story_dir}" >> "${GITHUB_ENV}"
-
       - name: Build updater mod
         shell: bash
         run: dotnet build src/Updater/Updater.csproj -c Release
+
+      - name: Test updater mod
+        run: dotnet test tests/Updater.Tests/Updater.Tests.csproj -c Release
 
       - name: Stamp updater mod version
         shell: bash
@@ -227,7 +230,7 @@ jobs:
       - name: Pack updater mod
         shell: bash
         run: |
-          updater_zip="${GITHUB_WORKSPACE}/build/vscnlangpackupdater-${VERSION}.zip"
+          updater_zip="${GITHUB_WORKSPACE}/build/中文社区汉化包自动更新器-${VERSION}.zip"
           mkdir -p build
           (cd src/Updater/bin/Release/mod && zip -r "${updater_zip}" .)
 
@@ -238,10 +241,15 @@ jobs:
           GITHUB_SHA: ${{ github.sha }}
           RELEASE_KIND: ${{ inputs.release_kind }}
         run: |
+          pack_name="中文社区汉化包-${VERSION}.zip"
+          updater_name="中文社区汉化包自动更新器-${VERSION}.zip"
+          # GitHub normalizes uploaded filenames. Use distinct storage names and show the original Chinese labels.
+          cp "build/${pack_name}" "${RUNNER_TEMP}/vscnlangpack-${VERSION}.zip"
+          cp "build/${updater_name}" "${RUNNER_TEMP}/vscnlangpackupdater-${VERSION}.zip"
           gh release create "${TAG_NAME}" \
             --target "${GITHUB_SHA}" \
-            "build/VintageStory-Chinese-Language-Package-${VERSION}.zip" \
-            "build/vscnlangpackupdater-${VERSION}.zip" \
+            "${RUNNER_TEMP}/vscnlangpack-${VERSION}.zip#${pack_name}" \
+            "${RUNNER_TEMP}/vscnlangpackupdater-${VERSION}.zip#${updater_name}" \
             --title "VintageStory-Chinese-Language-Package ${VERSION}" \
             --notes-file "build/release-notes-${VERSION}.md" \
             $( [ "${RELEASE_KIND}" = "pre-release" ] && echo --prerelease )

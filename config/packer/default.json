@@ -13,7 +13,7 @@
     "targetVersion": "1.23.0-pre.2"
   },
   "outputDirectory": "build",
-  "outputFileNameTemplate": "VintageStory-Chinese-Language-Package-{version}.zip",
+  "outputFileNameTemplate": "中文社区汉化包-{version}.zip",
   "excludedProjects": [],
   "excludedModIds": [],
   "excludedVersions": [],

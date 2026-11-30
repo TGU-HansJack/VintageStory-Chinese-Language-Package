@@ -19,7 +19,8 @@ public sealed record ReleasePackageDescription(
 public sealed record GameTranslationEntry(
     string TargetGameVersion,
     string SourceFilePath,
-    string DestinationPath);
+    string DestinationPath,
+    ModContributor[] Contributors);
 
 public sealed record ReleaseMilestoneEntry(
     string ProjectSlug,

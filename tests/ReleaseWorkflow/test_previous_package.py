@@ -21,14 +21,26 @@ def release(tag, date, names, **flags):
 class PreviousPackageTests(unittest.TestCase):
     def test_selects_latest_published_package_including_prereleases(self):
         old = "VintageStory-Chinese-Language-Package-1.0.0.zip"
-        new = "VintageStory-Chinese-Language-Package-1.0.1.zip"
+        new = "中文社区汉化包-1.0.1.zip"
         releases = [
             release("v1", "2026-11-01", [old]),
             release("draft", "2026-11-14", [new], draft=True),
             release("v2", "2026-11-13", [new], prerelease=True),
-            release("updater-only", "2026-11-14", ["updater.zip"]),
+            release("updater-only", "2026-11-14", ["中文社区汉化包自动更新器-1.0.1.zip"]),
         ]
         self.assertEqual(("v2", new), download.select_previous(releases))
+
+    def test_reads_chinese_display_label_and_downloads_the_stored_name(self):
+        item = release("v1.0.1", "2026-11-13", [])
+        item["assets"] = [
+            {"name": "vscnlangpackupdater-1.0.1.zip", "label": "中文社区汉化包自动更新器-1.0.1.zip"},
+            {"name": "1.0.1.zip", "label": "中文社区汉化包-1.0.1.zip"},
+        ]
+        self.assertEqual(("v1.0.1", "1.0.1.zip"), download.select_previous([item]))
+
+    def test_invalid_package_filename_fails_instead_of_skipping_the_release(self):
+        with self.assertRaisesRegex(ValueError, "Invalid release asset name"):
+            download.select_previous([release("v1", "2026-11-01", ["中文社区汉化包-dir/1.0.0.zip"])])
 
     def test_rejects_ambiguous_packages(self):
         with self.assertRaises(ValueError):

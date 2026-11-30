@@ -5,25 +5,10 @@
 ```text
 <game-version>/assets/game/lang/zh-cn.json
 <game-version>/assets/game/lang/en.json
+<game-version>/assets/game/README.txt
 ```
 
-`projects/game/index.json` 按游戏版本维护贡献者信息：
-
-```json
-{
-  "1.22.3": {
-    "contributors": [
-      {
-        "name": "HansJack",
-        "url": "https://vintagestory.top/u/HansJack",
-        "role": "游戏本体翻译"
-      }
-    ]
-  }
-}
-```
-
-发布 Release 时，Packer 会将选中版本的贡献者写入发布说明和包内 `README.md`，并纳入贡献者统计。
+在与 `lang` 同级的 `README.txt` 中写一行译者姓名。多名译者用 `、` 分隔，例如 `HansJack、law、Aimli`。Packer 会读取所选版本的名单，将姓名写入包内打包记录，并用于发布说明和本地预览的贡献者统计。
 
 例如，游戏版本 `1.22.3` 的简体中文翻译文件路径为：
 

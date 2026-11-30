@@ -4,6 +4,8 @@ namespace Packer;
 
 public sealed class PackerConfig
 {
+    private const string DefaultFileNameTemplate = "中文社区汉化包-{version}.zip";
+
     [JsonPropertyName("packageName")]
     public string PackageName { get; set; } = "VSCN Vintage Story 汉化包";
 
@@ -32,7 +34,7 @@ public sealed class PackerConfig
     public string OutputDirectory { get; set; } = "build";
 
     [JsonPropertyName("outputFileNameTemplate")]
-    public string OutputFileNameTemplate { get; set; } = "VintageStory-Chinese-Language-Package-{version}.zip";
+    public string OutputFileNameTemplate { get; set; } = DefaultFileNameTemplate;
 
     [JsonPropertyName("excludedProjects")]
     public string[] ExcludedProjects { get; set; } = [];
@@ -57,7 +59,7 @@ public sealed class PackerConfig
         ContentRoot = NormalizeOrDefault(ContentRoot, "projects/assets");
         GameTranslation?.ApplyDefaults();
         OutputDirectory = NormalizeOrDefault(OutputDirectory, "build");
-        OutputFileNameTemplate = NormalizeOrDefault(OutputFileNameTemplate, "VintageStory-Chinese-Language-Package-{version}.zip");
+        OutputFileNameTemplate = NormalizeOrDefault(OutputFileNameTemplate, DefaultFileNameTemplate);
         ExcludedProjects = NormalizeList(ExcludedProjects);
         ExcludedModIds = NormalizeList(ExcludedModIds);
         ExcludedVersions = NormalizeList(ExcludedVersions);

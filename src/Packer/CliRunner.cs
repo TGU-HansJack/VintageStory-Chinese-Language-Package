@@ -57,12 +57,7 @@ public static class CliRunner
                     config,
                     repositoryRoot,
                     packageVersion!);
-                var gameMetadata = await LoadGameTranslationMetadataAsync(
-                    config,
-                    repositoryRoot,
-                    description.GameTranslation,
-                    cancellationToken);
-                await stdout.WriteAsync(FormatReleasePackageDescription(description, gameMetadata, "release"));
+                await stdout.WriteAsync(FormatReleasePackageDescription(description, "release"));
                 return 0;
             }
 
@@ -243,27 +238,8 @@ public static class CliRunner
         return true;
     }
 
-    private static async Task<GameTranslationMetadata?> LoadGameTranslationMetadataAsync(
-        PackerConfig config,
-        string repositoryRoot,
-        GameTranslationEntry? gameTranslation,
-        CancellationToken cancellationToken)
-    {
-        if (gameTranslation is null || config.GameTranslation is null)
-        {
-            return null;
-        }
-
-        var contentRoot = PackerConfigLoader.ResolvePath(config.GameTranslation.ContentRoot, repositoryRoot);
-        return await GameTranslationMetadataProvider.LoadAsync(
-            contentRoot,
-            gameTranslation.TargetGameVersion,
-            cancellationToken);
-    }
-
     private static string FormatReleasePackageDescription(
         ReleasePackageDescription description,
-        GameTranslationMetadata? gameMetadata,
         string releaseKind)
     {
         var builder = new StringBuilder();
@@ -274,7 +250,7 @@ public static class CliRunner
         builder.AppendLine();
         builder.AppendLine("## 游戏本体翻译");
         builder.AppendLine();
-        AppendGameTranslationTable(builder, description.GameTranslation, gameMetadata);
+        AppendGameTranslationTable(builder, description.GameTranslation);
         builder.AppendLine();
         builder.AppendLine($"入包模组翻译数量：{description.SelectedTranslationCount}");
         builder.AppendLine($"跳过缺少 zh-cn.json 的目录：{description.SkippedDirectoryCount}");
@@ -285,15 +261,14 @@ public static class CliRunner
         builder.AppendLine();
         builder.AppendLine("## 贡献者统计");
         builder.AppendLine();
-        AppendContributorStatsTable(builder, description.Entries, description.GameTranslation, gameMetadata);
+        AppendContributorStatsTable(builder, description.Entries, description.GameTranslation);
 
         return builder.ToString();
     }
 
     private static void AppendGameTranslationTable(
         StringBuilder builder,
-        GameTranslationEntry? gameTranslation,
-        GameTranslationMetadata? gameMetadata)
+        GameTranslationEntry? gameTranslation)
     {
         if (gameTranslation is null)
         {
@@ -305,7 +280,7 @@ public static class CliRunner
         builder.AppendLine("| --- | --- |");
         builder.AppendLine(
             $"| Vintage Story {EscapeMarkdownTableCell(gameTranslation.TargetGameVersion)} | " +
-            $"{FormatContributors(gameMetadata?.Contributors ?? Array.Empty<ModContributor>())} |");
+            $"{FormatContributors(gameTranslation.Contributors)} |");
     }
 
     private static void AppendEntriesTable(
@@ -326,8 +301,7 @@ public static class CliRunner
     private static void AppendContributorStatsTable(
         StringBuilder builder,
         IReadOnlyList<ReleaseMilestoneEntry> entries,
-        GameTranslationEntry? gameTranslation,
-        GameTranslationMetadata? gameMetadata)
+        GameTranslationEntry? gameTranslation)
     {
         var stats = new Dictionary<string, ContributorStat>(StringComparer.OrdinalIgnoreCase);
 
@@ -337,9 +311,9 @@ public static class CliRunner
             AddContributorStats(stats, item.Contributors);
         }
 
-        if (gameTranslation is not null && gameMetadata is not null)
+        if (gameTranslation is not null)
         {
-            AddContributorStats(stats, gameMetadata.Contributors);
+            AddContributorStats(stats, gameTranslation.Contributors);
         }
 
         if (stats.Count == 0)

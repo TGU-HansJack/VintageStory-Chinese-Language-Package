@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text.RegularExpressions;
 
@@ -29,7 +30,7 @@ internal sealed partial class PackageVersion : IComparable<PackageVersion>
 
     public bool IsPrerelease => PrereleaseKind is not null;
 
-    public static bool TryParse(string? value, out PackageVersion? version)
+    public static bool TryParse(string? value, [NotNullWhen(true)] out PackageVersion? version)
     {
         version = null;
         if (string.IsNullOrWhiteSpace(value))
@@ -44,17 +45,21 @@ internal sealed partial class PackageVersion : IComparable<PackageVersion>
         }
 
         var match = VersionRegex().Match(text);
-        if (!match.Success)
+        var prereleaseNumber = 0;
+        if (!match.Success ||
+            !int.TryParse(match.Groups["major"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var major) ||
+            !int.TryParse(match.Groups["minor"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var minor) ||
+            !int.TryParse(match.Groups["patch"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var patch) ||
+            (match.Groups["prenum"].Success &&
+             !int.TryParse(match.Groups["prenum"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out prereleaseNumber)))
         {
             return false;
         }
 
         version = new PackageVersion(
-            int.Parse(match.Groups["major"].Value, CultureInfo.InvariantCulture),
-            int.Parse(match.Groups["minor"].Value, CultureInfo.InvariantCulture),
-            int.Parse(match.Groups["patch"].Value, CultureInfo.InvariantCulture),
+            major, minor, patch,
             match.Groups["prekind"].Success ? match.Groups["prekind"].Value.ToLowerInvariant() : null,
-            match.Groups["prenum"].Success ? int.Parse(match.Groups["prenum"].Value, CultureInfo.InvariantCulture) : 0,
+            prereleaseNumber,
             text);
         return true;
     }

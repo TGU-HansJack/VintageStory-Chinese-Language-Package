@@ -1,247 +1,72 @@
 using System.IO.Compression;
 using System.Text.Json;
-using Vintagestory.API.Config;
 
 namespace VscnLanguagePackUpdater;
 
 internal static class PackageInstaller
 {
-    private const int MaxArchiveEntries = 4096;
-    private const long MaxArchiveUncompressedBytes = 256L * 1024 * 1024;
-    private const long MaxEntryUncompressedBytes = 64L * 1024 * 1024;
-    private const long MaxModInfoBytes = 1024 * 1024;
-
-    public static string ModsPath => GamePaths.DataPathMods;
-
-    public static string ResolvePackagePath(string assetName)
+    public static string ResolvePackagePath(string directory, string name)
     {
-        if (string.IsNullOrWhiteSpace(assetName) ||
-            !string.Equals(assetName, Path.GetFileName(assetName), StringComparison.Ordinal) ||
-            assetName.IndexOfAny(['/', '\\']) >= 0 ||
-            assetName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
-            string.Equals(assetName, ".", StringComparison.Ordinal) ||
-            string.Equals(assetName, "..", StringComparison.Ordinal))
-        {
-            throw new InvalidOperationException("发布文件名包含不安全的路径字符。");
-        }
-
-        return EnsurePathInsideMods(Path.Combine(ModsPath, assetName));
+        if (string.IsNullOrWhiteSpace(name) || name != Path.GetFileName(name) || name is "." or ".." ||
+            name.IndexOfAny(['/', '\\']) >= 0 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            throw new InvalidDataException("模组文件名含有无效路径字符。");
+        return Path.Combine(Path.GetFullPath(directory), name);
     }
 
-    public static string CreateTemporaryPackagePath(string assetName)
+    public static void Install(string source, string destination, ManagedMod target, PackageVersion version)
     {
-        var targetPath = ResolvePackagePath(assetName);
-        var directory = Path.GetDirectoryName(targetPath)!;
-        return EnsurePathInsideMods(Path.Combine(
-            directory,
-            $".{Path.GetFileName(targetPath)}.{Guid.NewGuid():N}.download"));
+        // The validated download and its final name live on the same filesystem.
+        if (File.Exists(destination))
+        {
+            var existing = InstalledPackage.TryRead(destination, target);
+            if (existing is null || existing.Version.CompareTo(version) > 0)
+                throw new IOException($"目标文件已被其他模组或更高版本占用：{destination}");
+            File.Move(source, destination, overwrite: true);
+        }
+        else File.Move(source, destination);
     }
 
-    public static void EnsureModsDirectory()
+    public static void ValidatePackageZip(string path, ManagedMod target, PackageVersion version)
     {
-        Directory.CreateDirectory(ModsPath);
-    }
-
-    public static void InstallDownloadedPackage(string downloadedPath, string targetPath)
-    {
-        downloadedPath = EnsurePathInsideMods(downloadedPath);
-        targetPath = EnsurePathInsideMods(targetPath);
-        EnsureRegularFile(downloadedPath);
-        if (File.Exists(targetPath))
+        var file = new FileInfo(path);
+        if (file.Attributes.HasFlag(FileAttributes.ReparsePoint) || file.Length > 128L * 1024 * 1024)
+            throw new InvalidDataException("模组 ZIP 文件类型或大小不符合要求。");
+        using var zip = ZipFile.OpenRead(path);
+        if (zip.Entries.Count > 4096) throw new InvalidDataException("模组 ZIP 条目过多。");
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        long total = 0;
+        foreach (var entry in zip.Entries)
         {
-            EnsureRegularFile(targetPath);
-            File.Move(downloadedPath, targetPath, overwrite: true);
-            return;
-        }
-
-        File.Move(downloadedPath, targetPath);
-    }
-
-    public static void ValidateLanguagePackZip(string zipPath, PackageVersion expectedVersion)
-    {
-        zipPath = EnsurePathInsideMods(zipPath);
-        EnsureRegularFile(zipPath);
-        if (new FileInfo(zipPath).Length > 128L * 1024 * 1024)
-        {
-            throw new InvalidOperationException("汉化包文件超过允许的大小限制。");
-        }
-
-        using var archive = ZipFile.OpenRead(zipPath);
-        if (archive.Entries.Count > MaxArchiveEntries)
-        {
-            throw new InvalidOperationException("汉化包包含过多 ZIP 条目。");
-        }
-
-        var entryNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        long totalUncompressedBytes = 0;
-        ZipArchiveEntry? modInfoEntry = null;
-        foreach (var entry in archive.Entries)
-        {
-            var entryName = entry.FullName;
-            if (string.IsNullOrWhiteSpace(entryName) ||
-                entryName.Contains('\\') ||
-                entryName.StartsWith("/", StringComparison.Ordinal) ||
-                Path.IsPathRooted(entryName) ||
-                IsSymbolicLinkEntry(entry) ||
-                (!IsAllowedPackageEntry(entryName) &&
-                 !entryName.StartsWith("assets/", StringComparison.Ordinal)) ||
-                entryName.Split('/', StringSplitOptions.RemoveEmptyEntries)
-                    .Any(part => string.Equals(part, "..", StringComparison.Ordinal)))
+            var name = entry.FullName;
+            var extension = Path.GetExtension(name);
+            var allowed = name is "modinfo.json" or "modicon.png" or "README.md" ||
+                name == target.AssemblyName + ".dll" || name == target.AssemblyName + ".pdb" ||
+                name == target.AssemblyName + ".deps.json" ||
+                (name.StartsWith("assets/", StringComparison.Ordinal) &&
+                 !extension.Equals(".dll", StringComparison.OrdinalIgnoreCase) && !extension.Equals(".cs", StringComparison.OrdinalIgnoreCase));
+            if (!allowed || name.Contains('\\') || name.Contains(':') || name.Split('/').Any(part => part is "." or "..") ||
+                ((entry.ExternalAttributes >> 16) & 0xF000) == 0xA000 || !names.Add(name) ||
+                entry.Length > 64L * 1024 * 1024 || (total += entry.Length) > 256L * 1024 * 1024)
+                throw new InvalidDataException($"模组 ZIP 条目无效：{name}");
+            if (!name.EndsWith('/'))
             {
-                throw new InvalidOperationException("汉化包包含不安全的 ZIP 路径。");
-            }
-
-            if (!entryNames.Add(entryName))
-            {
-                throw new InvalidOperationException("汉化包包含重复的 ZIP 条目。");
-            }
-
-            if (entry.Length > MaxEntryUncompressedBytes ||
-                (totalUncompressedBytes += entry.Length) > MaxArchiveUncompressedBytes)
-            {
-                throw new InvalidOperationException("汉化包解压后大小超过允许的限制。");
-            }
-
-            if (string.Equals(entryName, "modinfo.json", StringComparison.Ordinal))
-            {
-                modInfoEntry = entry;
-            }
-
-            if (!entry.FullName.EndsWith("/", StringComparison.Ordinal))
-            {
-                using var entryStream = entry.Open();
-                entryStream.CopyTo(Stream.Null);
+                using var data = entry.Open();
+                data.CopyTo(Stream.Null);
             }
         }
 
-        if (modInfoEntry is null)
-        {
-            throw new InvalidOperationException("Downloaded package does not contain modinfo.json.");
-        }
-        if (modInfoEntry.Length > MaxModInfoBytes)
-        {
-            throw new InvalidOperationException("汉化包 modinfo.json 过大。");
-        }
-
-        using var stream = modInfoEntry.Open();
-        using var document = JsonDocument.Parse(stream);
-        var root = document.RootElement;
-
-        var type = GetString(root, "type");
-        if (!string.Equals(type, "content", StringComparison.OrdinalIgnoreCase))
-        {
-            throw new InvalidOperationException("汉化包必须是 content 类型模组。");
-        }
-
-        var modId = GetString(root, "modid");
-        if (!string.Equals(modId, UpdaterConstants.LanguagePackModId, StringComparison.OrdinalIgnoreCase))
-        {
-            throw new InvalidOperationException($"Downloaded package modid is '{modId}', expected '{UpdaterConstants.LanguagePackModId}'.");
-        }
-
-        var versionText = GetString(root, "version");
-        if (!PackageVersion.TryParse(versionText, out var packageVersion) ||
-            packageVersion is null ||
-            packageVersion.CompareTo(expectedVersion) != 0)
-        {
-            throw new InvalidOperationException($"Downloaded package version is '{versionText}', expected '{expectedVersion}'.");
-        }
-    }
-
-    public static void DeleteOldPackages(string keepPath, string prefix, string suffix, Action<string> onCleanupFailure)
-    {
-        if (!Directory.Exists(ModsPath))
-        {
-            return;
-        }
-
-        var keepFullPath = Path.GetFullPath(keepPath);
-        foreach (var path in Directory.EnumerateFiles(ModsPath, prefix + "*" + suffix, SearchOption.TopDirectoryOnly))
-        {
-            var fullPath = Path.GetFullPath(path);
-            if (string.Equals(fullPath, keepFullPath, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            try
-            {
-                File.Delete(fullPath);
-            }
-            catch
-            {
-                try
-                {
-                    File.Move(fullPath, fullPath + ".disabled", overwrite: true);
-                }
-                catch (Exception ex)
-                {
-                    onCleanupFailure($"{Path.GetFileName(fullPath)}: {ex.Message}");
-                }
-            }
-        }
-    }
-
-    public static PackageVersion? TryGetPackageVersionFromFileName(string fileName, string prefix, string suffix)
-    {
-        if (!fileName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ||
-            !fileName.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
-        var versionText = fileName[prefix.Length..^suffix.Length];
-        return PackageVersion.TryParse(versionText, out var version) ? version : null;
-    }
-
-    private static string GetString(JsonElement element, string propertyName)
-    {
-        if (element.TryGetProperty(propertyName, out var property) &&
-            property.ValueKind == JsonValueKind.String &&
-            !string.IsNullOrWhiteSpace(property.GetString()))
-        {
-            return property.GetString()!.Trim();
-        }
-
-        throw new InvalidOperationException($"Downloaded package modinfo.json did not contain '{propertyName}'.");
-    }
-
-    private static string EnsurePathInsideMods(string path)
-    {
-        var modsRoot = Path.GetFullPath(ModsPath)
-            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        var fullPath = Path.GetFullPath(path);
-        if (!fullPath.StartsWith(modsRoot, StringComparison.OrdinalIgnoreCase))
-        {
-            throw new InvalidOperationException("汉化包路径不在游戏 Mods 目录内。");
-        }
-
-        return fullPath;
-    }
-
-    private static void EnsureRegularFile(string path)
-    {
-        if (!File.Exists(path))
-        {
-            throw new FileNotFoundException("汉化包文件不存在。", path);
-        }
-
-        if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
-        {
-            throw new InvalidOperationException("拒绝使用符号链接或重解析点作为汉化包文件。");
-        }
-    }
-
-    private static bool IsSymbolicLinkEntry(ZipArchiveEntry entry)
-    {
-        const int UnixFileTypeMask = 0xF000;
-        const int UnixSymbolicLink = 0xA000;
-        return ((entry.ExternalAttributes >> 16) & UnixFileTypeMask) == UnixSymbolicLink;
-    }
-
-    private static bool IsAllowedPackageEntry(string entryName)
-    {
-        return string.Equals(entryName, "modinfo.json", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(entryName, "README.md", StringComparison.OrdinalIgnoreCase);
+        var info = zip.GetEntry("modinfo.json");
+        if (info is null || info.Length > InstalledPackage.MaxModInfoBytes)
+            throw new InvalidDataException("模组 ZIP 缺少有效的 modinfo.json。");
+        using var stream = info.Open();
+        using var json = JsonDocument.Parse(stream);
+        var root = json.RootElement;
+        var type = root.GetProperty("type").GetString();
+        var code = string.Equals(type, "code", StringComparison.OrdinalIgnoreCase);
+        var content = target == ManagedMod.LanguagePack && string.Equals(type, "content", StringComparison.OrdinalIgnoreCase);
+        if ((!code && !content) || (code && zip.GetEntry(target.AssemblyName + ".dll") is null) ||
+            !string.Equals(root.GetProperty("modid").GetString(), target.Id, StringComparison.OrdinalIgnoreCase) ||
+            !PackageVersion.TryParse(root.GetProperty("version").GetString(), out var actual) || actual.CompareTo(version) != 0)
+            throw new InvalidDataException($"下载的 ZIP 与预期模组 {target.Id} {version} 不符。");
     }
 }
