@@ -239,21 +239,17 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_SHA: ${{ github.sha }}
-          PRERELEASE: ${{ inputs.release_kind == 'pre-release' }}
+          RELEASE_KIND: ${{ inputs.release_kind }}
         run: |
-          releases="repos/${GITHUB_REPOSITORY}/releases"
-          release_id=$(gh api --method POST "${releases}" \
-            -f "tag_name=${TAG_NAME}" -f "target_commitish=${GITHUB_SHA}" \
-            -f "name=VintageStory-Chinese-Language-Package ${VERSION}" \
-            -F "body=@build/release-notes-${VERSION}.md" \
-            -F draft=true -F "prerelease=${PRERELEASE}" --jq '.id')
-          release="${releases}/${release_id}"
-          if ! (python3 .github/scripts/upload_release_assets.py "${release_id}" &&
-                gh api --method PATCH "${release}" -F draft=false --silent); then
-            case "$(gh api "${release}" --jq '.draft')" in
-              true) gh api --method DELETE "${release}" --silent; exit 1 ;;
-              false) ;; # Publishing succeeded but the PATCH response was lost.
-              *) exit 1 ;;
-            esac
-          fi
-          gh api "${release}/assets" --jq '.[] | "- [\(.label)](\(.browser_download_url))"' >> "${GITHUB_STEP_SUMMARY}"
+          pack_name="中文社区汉化包-${VERSION}.zip"
+          updater_name="中文社区汉化包自动更新器-${VERSION}.zip"
+          # GitHub normalizes uploaded filenames. Use distinct storage names and show the original Chinese labels.
+          cp "build/${pack_name}" "${RUNNER_TEMP}/vscnlangpack-${VERSION}.zip"
+          cp "build/${updater_name}" "${RUNNER_TEMP}/vscnlangpackupdater-${VERSION}.zip"
+          gh release create "${TAG_NAME}" \
+            --target "${GITHUB_SHA}" \
+            "${RUNNER_TEMP}/vscnlangpack-${VERSION}.zip#${pack_name}" \
+            "${RUNNER_TEMP}/vscnlangpackupdater-${VERSION}.zip#${updater_name}" \
+            --title "VintageStory-Chinese-Language-Package ${VERSION}" \
+            --notes-file "build/release-notes-${VERSION}.md" \
+            $( [ "${RELEASE_KIND}" = "pre-release" ] && echo --prerelease )
