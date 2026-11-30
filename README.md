@@ -256,7 +256,7 @@ Release 通过 `.github/workflows/release.yml` 手动触发。`game_version` 默
 
 ZIP 内的 `README.md` 使用同一份变更说明。Release 不再生成全量模组清单，也不查询模组站最新版本。模组作者、中文名和主页不再需要手工维护。
 
-构建产物为 `中文社区汉化包-<version>.zip` 和 `中文社区汉化包自动更新器-<version>.zip`。GitHub 发布页用这两个中文名显示附件，下载链接分别使用 `vscnlangpack-<version>.zip` 和 `vscnlangpackupdater-<version>.zip`，避免 GitHub 规范化文件名后重名。
+构建和上传使用 `中文社区汉化包-<version>.zip` 和 `中文社区汉化包自动更新器-<version>.zip`。发布流程按 GitHub 返回的附件名逐个核对。若 GitHub 改写或拒绝中文名，对应附件使用 `vscnlangpack-<version>.zip` 或 `vscnlangpackupdater-<version>.zip`，在发布页保留完整中文名称。两个实际下载链接可在 Actions 运行摘要中查看。
 
 ## 自动更新模组
 
