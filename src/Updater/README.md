@@ -42,6 +42,8 @@ src/Updater/bin/Release/mod/
 
 `downloadCdnHost` 默认为空，直接使用官方文件地址。需要加速时可填写 `cdn.example.com` 或 `https://cdn.example.com:8443`。CDN 须代理官方模组站的 `/download/` 路由。例如，文件编号为 `142542` 时，更新器会请求 `https://cdn.example.com/download/142542/VintageStory-Chinese-Language-Package-26.11.9.zip`。版本查询始终使用官方 API。
 
+`httpTimeoutSeconds` 默认为 30 秒，适用于等待响应头或下一段数据。主机有多个地址时，更新器会交错尝试 IPv4 和 IPv6，使用先连通的地址。超时提示会显示主机和操作，例如查询版本或下载 ZIP。详细错误记录在 `Logs/client-main.log`。
+
 域名无效或无法构造 CDN 路径时使用官方地址。CDN 超时、下载失败或 ZIP 校验失败时也会回退到官方文件。下载和重定向使用 HTTPS，安装前会检查文件大小、ZIP 路径、条目数量、解压大小，以及包内的模组 ID 和版本。
 
 默认安装名为 `中文社区汉化包-<版本>.zip` 和 `中文社区汉化包自动更新器-<版本>.zip`。`assetFilePrefix` 和 `assetFileSuffix` 控制新汉化包的文件名。原来的默认英文前缀会自动迁移，自定义前缀与清理偏好会保留。旧配置中的 GitHub 下载地址和代理设置会在下次启动时移除。

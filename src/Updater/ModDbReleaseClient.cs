@@ -14,8 +14,9 @@ internal sealed class ModDbReleaseClient : IDisposable
     public ModDbReleaseClient(TimeSpan timeout, HttpMessageHandler? handler = null)
     {
         this.timeout = timeout;
-        httpClient = new HttpClient(handler ?? new HttpClientHandler
+        httpClient = new HttpClient(handler ?? new SocketsHttpHandler
         {
+            ConnectCallback = ModDbConnection.ConnectAsync,
             AllowAutoRedirect = false,
             AutomaticDecompression = DecompressionMethods.All
         }) { Timeout = Timeout.InfiniteTimeSpan };
@@ -24,11 +25,8 @@ internal sealed class ModDbReleaseClient : IDisposable
 
     public async Task<ModDbRelease> GetLatestReleaseAsync(ManagedMod target, CancellationToken cancellationToken)
     {
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(timeout);
-        using var response = await GetAsync(target.ApiUri, null, deadline.Token);
         using var buffer = new MemoryStream();
-        await CopyContentAsync(response.Content, buffer, MaxMetadataBytes, deadline.Token);
+        await CopyResponseAsync(target.ApiUri, null, buffer, MaxMetadataBytes, $"查询 {target.Id} 版本", cancellationToken);
         buffer.Position = 0;
         using var json = JsonDocument.Parse(buffer);
         return ModDbRelease.SelectLatest(json.RootElement, target);
@@ -60,19 +58,17 @@ internal sealed class ModDbReleaseClient : IDisposable
     private async Task DownloadAndValidateAsync(
         Uri url, Uri? cdnOrigin, string path, ModDbRelease release, CancellationToken cancellationToken)
     {
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(timeout);
-        using var response = await GetAsync(url, cdnOrigin, deadline.Token);
         await using (var destination = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
         {
-            await CopyContentAsync(response.Content, destination, MaxDownloadBytes, deadline.Token);
+            await CopyResponseAsync(url, cdnOrigin, destination, MaxDownloadBytes,
+                $"下载 {release.Mod.Id} {release.Version}", cancellationToken);
             destination.Flush(flushToDisk: true);
         }
 
         PackageInstaller.ValidatePackageZip(path, release.Mod, release.Version);
     }
 
-    private async Task<HttpResponseMessage> GetAsync(Uri url, Uri? cdnOrigin, CancellationToken cancellationToken)
+    private async Task<HttpResponseMessage> GetAsync(Uri url, Uri? cdnOrigin, string operation, CancellationToken token)
     {
         for (var redirects = 0; ; redirects++)
         {
@@ -83,7 +79,17 @@ internal sealed class ModDbReleaseClient : IDisposable
                 throw new InvalidOperationException($"更新地址不受信任：{url.Authority}");
             }
 
-            var response = await httpClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+            deadline.CancelAfter(timeout);
+            HttpResponseMessage response;
+            try
+            {
+                response = await httpClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+            }
+            catch (OperationCanceledException ex) when (deadline.IsCancellationRequested && !token.IsCancellationRequested)
+            {
+                throw new TimeoutException($"{operation}超时（{url.Authority}，等待响应头超过 {timeout.TotalSeconds:g} 秒）。", ex);
+            }
             if (response.IsSuccessStatusCode) return response;
             using (response)
             {
@@ -97,18 +103,31 @@ internal sealed class ModDbReleaseClient : IDisposable
         }
     }
 
-    private static async Task CopyContentAsync(HttpContent content, Stream destination, long limit, CancellationToken token)
+    private async Task CopyResponseAsync(Uri url, Uri? cdnOrigin, Stream destination, long limit, string operation, CancellationToken token)
     {
-        if (content.Headers.ContentLength > limit) throw new InvalidDataException("下载响应超过允许的大小限制。");
-        await using var source = await content.ReadAsStreamAsync(token);
-        var buffer = new byte[81920];
+        using var response = await GetAsync(url, cdnOrigin, operation, token);
+        var host = (response.RequestMessage?.RequestUri ?? url).Authority;
+        if (response.Content.Headers.ContentLength > limit) throw new InvalidDataException("下载响应超过允许的大小限制。");
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(timeout);
         long total = 0;
-        int read;
-        while ((read = await source.ReadAsync(buffer, token)) > 0)
+        try
         {
-            total += read;
-            if (total > limit) throw new InvalidDataException("下载响应超过允许的大小限制。");
-            await destination.WriteAsync(buffer.AsMemory(0, read), token);
+            await using var source = await response.Content.ReadAsStreamAsync(deadline.Token);
+            var buffer = new byte[81920];
+            while (true)
+            {
+                var read = await source.ReadAsync(buffer, deadline.Token);
+                if (read == 0) break;
+                deadline.CancelAfter(timeout);
+                total += read;
+                if (total > limit) throw new InvalidDataException("下载响应超过允许的大小限制。");
+                await destination.WriteAsync(buffer.AsMemory(0, read), deadline.Token);
+            }
+        }
+        catch (OperationCanceledException ex) when (deadline.IsCancellationRequested && !token.IsCancellationRequested)
+        {
+            throw new TimeoutException($"{operation}超时（{host}，已收到 {total} 字节，连续 {timeout.TotalSeconds:g} 秒未收到数据）。", ex);
         }
     }
 

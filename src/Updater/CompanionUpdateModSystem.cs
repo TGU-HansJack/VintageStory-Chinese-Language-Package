@@ -41,20 +41,23 @@ public abstract class CompanionUpdateModSystem : ModSystem
                     using var client = new ModDbReleaseClient(TimeSpan.FromSeconds(config.HttpTimeoutSeconds));
                     var release = await client.GetLatestReleaseAsync(target, token);
                     var status = await UpdatePackageAsync(client, release, config, roots, loadedSource, loadedVersion, Log, token);
-                    if (status is not null) Notify(status);
+                    if (status is not null)
+                    {
+                        api.Logger.Notification("[VSCN] {0}", status);
+                        Notify(status);
+                    }
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { }
                 catch (Exception ex)
                 {
                     var message = $"{target.Name}更新检查失败：{ex.Message}";
-                    Log(message);
+                    api.Logger.Warning("[VSCN] {0}{1}{2}", message, Environment.NewLine, ex);
                     if (config.NotifyOnFailure) Notify(message);
                 }
 
                 void Notify(string message)
                 {
                     if (token.IsCancellationRequested || api.IsShuttingDown) return;
-                    api.Logger.Notification("[VSCN] {0}", message);
                     api.Event.EnqueueMainThreadTask(() =>
                     {
                         if (!token.IsCancellationRequested && !api.IsShuttingDown) api.ShowChatMessage("[VSCN] " + message);
